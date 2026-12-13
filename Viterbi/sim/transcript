@@ -1,0 +1,25 @@
+# set MODE {sim} 
+# sim
+#  set RUN {0} 
+# 0
+#  set env(VITERBI_SIM) {E:/Hust document/VLSI/VLSI/Viterbi/sim} 
+# E:/Hust document/VLSI/VLSI/Viterbi/sim
+#  set env(VITERBI_ROOT) {E:/Hust document/VLSI/VLSI/Viterbi/sim/..} 
+# E:/Hust document/VLSI/VLSI/Viterbi/sim/..
+#  set env(VITERBI_TB) {E:/Hust document/VLSI/VLSI/Viterbi/sim/../tb/tb_ver1} 
+# E:/Hust document/VLSI/VLSI/Viterbi/sim/../tb/tb_ver1
+#  set GOLDEN_INPUT {E:/Hust document/VLSI/VLSI/Viterbi/sim/../tb/golden_inout/input.txt} 
+# E:/Hust document/VLSI/VLSI/Viterbi/sim/../tb/golden_inout/input.txt
+#  set GOLDEN_OUTPUT {E:/Hust document/VLSI/VLSI/Viterbi/sim/../tb/golden_inout/output.txt} 
+# E:/Hust document/VLSI/VLSI/Viterbi/sim/../tb/golden_inout/output.txt
+#  set SUITE {golden} 
+# golden
+#  set SEED {12345} 
+# 12345
+#  do {E:/Hust document/VLSI/VLSI/Viterbi/sim/run.do} 
+# E:/Hust document/VLSI/VLSI/Viterbi/sim
+# E:/Hust document/VLSI/VLSI/Viterbi
+# E:/Hust document/VLSI/VLSI/Viterbi/tb/tb_ver1
+# golden
+# reading modelsim.ini
+# E:/Hust document/VLSI/VLSI/Viterbi/sim/build
