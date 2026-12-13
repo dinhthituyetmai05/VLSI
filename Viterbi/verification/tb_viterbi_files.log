@@ -1,2 +1,0 @@
-PASS: 256 file vectors
-tb/tb_viterbi_files.sv:51: $finish called at 23052600 (1ps)
