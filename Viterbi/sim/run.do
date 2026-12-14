@@ -10,7 +10,7 @@ if {$MODE eq "gui"} {
     # This handles both normal $finish and an incomplete/failed test.
     onbreak {resume}
 }
-if {[lsearch -exact {sim gui compile} $MODE] < 0} {error "MODE must be sim, gui or compile"}
+if {[lsearch -exact {sim gui compile report} $MODE] < 0} {error "MODE must be sim, gui, compile or report"}
 if {![info exists RUN]} {set RUN 0}
 if {$RUN ne "0" && $RUN ne "1"} {error "RUN must be 0 or 1"}
 
@@ -34,33 +34,55 @@ if {![info exists SUITE]} {
     if {$MODE eq "gui"} {set SUITE top} else {set SUITE all}
 }
 if {![info exists SEED]} {set SEED 12345}
+if {![info exists COVERAGE]} {set COVERAGE 1}
+if {![info exists STRICT_COVERAGE]} {set STRICT_COVERAGE 0}
+if {![info exists FULL_DOUBLE]} {set FULL_DOUBLE 0}
+if {![info exists EXHAUSTIVE]} {set EXHAUSTIVE 0}
 if {![string is integer -strict $SEED]} {error "SEED must be an integer"}
-array set tops {bmu tb_viterbi_branch_metrics acs tb_viterbi_acs acsu tb_viterbi_acs_unit best tb_viterbi_best_state top tb_viterbi_env golden tb_viterbi_golden}
+foreach option {COVERAGE STRICT_COVERAGE FULL_DOUBLE EXHAUSTIVE} {
+    if {[set $option] ne "0" && [set $option] ne "1"} {error "$option must be 0 or 1"}
+}
+if {$STRICT_COVERAGE && (!$COVERAGE || $SUITE ne "all")} {
+    error "Strict coverage requires COVERAGE=1 and SUITE=all"
+}
+array set tops {bmu tb_viterbi_branch_metrics acs tb_viterbi_acs acsu tb_viterbi_acs_unit best tb_viterbi_best_state traceback tb_viterbi_traceback top tb_viterbi_env golden tb_viterbi_golden}
 if {$SUITE eq "all"} {
     if {$MODE eq "gui"} {error "GUI uses one suite. Example: make gui SUITE=top"}
-    set selected {bmu acs acsu best top}
+    set selected {bmu acs acsu best traceback top}
 } else {
-    if {![info exists tops($SUITE)]} {error "SUITE must be all, bmu, acs, acsu, best, top or golden"}
+    if {![info exists tops($SUITE)]} {error "SUITE must be all, bmu, acs, acsu, best, traceback, top or golden"}
     set selected [list $SUITE]
 }
 
 cd $sim_dir
 set build_dir [file join $sim_dir build]
 file mkdir $build_dir
-transcript file [file join $build_dir ${MODE}_transcript.log]
+transcript file [file join $build_dir ${MODE}_${SUITE}_transcript.log]
+source [file join $sim_dir coverage.do]
+if {$MODE eq "report"} {
+    viterbi_report_coverage $selected $build_dir $STRICT_COVERAGE
+    quit -code 0 -f
+}
 if {![file exists modelsim.ini]} {vmap -c}
 if {[file exists [file join $build_dir work]]} {vdel -lib [file join $build_dir work] -all}
 vlib [file join $build_dir work]
 vmap work [file join $build_dir work]
 
+set source_list [open [file join $root src files.f] r]
+set rtl {}
+foreach line [split [read $source_list] "\n"] {
+    set line [string trim $line]
+    if {$line ne ""} {lappend rtl [file join $root $line]}
+}
+close $source_list
+set compile_args [list -sv]
+if {$COVERAGE} {lappend compile_args +cover=bcesft}
+eval vlog $compile_args $rtl
 vlog -sv "+incdir+$tb_dir" \
     "$tb_dir/viterbi_if.sv" "$tb_dir/viterbi_env_pkg.sv" \
-    "$root/src/viterbi_acs.v" "$root/src/viterbi_acs_unit.v" \
-    "$root/src/viterbi_best_state.v" "$root/src/viterbi_branch_metrics.v" \
-    "$root/src/viterbi_control.v" "$root/src/viterbi_top.v" \
     "$tb_dir/tb_viterbi_branch_metrics.sv" "$tb_dir/tb_viterbi_acs.sv" \
     "$tb_dir/tb_viterbi_acs_unit.sv" "$tb_dir/tb_viterbi_best_state.sv" \
-    "$tb_dir/tb_viterbi_env.sv"
+    "$tb_dir/tb_viterbi_traceback.sv" "$tb_dir/tb_viterbi_env.sv"
 # Existing suites still work before the optional new golden test is installed.
 if {[file exists "$tb_dir/tb_viterbi_golden.sv"]} {
     vlog -sv "$tb_dir/tb_viterbi_golden.sv"
@@ -97,12 +119,12 @@ proc viterbi_setup_waves {suite top} {
             viterbi_add_wave $base/dut/$name
         }
         add wave -divider {Decode}
-        foreach name {control_state received_symbol symbol_index encoded_shift path_metrics next_metrics survivor_select survivor_memory} {
+        foreach name {control_state received_symbol symbol_index encoded_shift path_metrics next_metrics survivor_we survivor_addr tb_start tb_done} {
             viterbi_add_wave $base/dut/control/$name
         }
         add wave -divider {Traceback}
-        foreach name {traceback_index traceback_state predecessor_older_bit decoded_work decoded_next best_state} {
-            viterbi_add_wave $base/dut/control/$name
+        foreach name {survivor_select survivor_memory tb_start tb_busy tb_done traceback_index traceback_state predecessor_older_bit decoded_work decoded_next best_state} {
+            viterbi_add_wave $base/dut/traceback/$name
         }
     } else {
         add wave -divider {Unit inputs and outputs}
@@ -135,6 +157,10 @@ proc viterbi_load_suite {suite top seed build_dir root} {
         }
         lappend args "+GOLDEN_INPUT=$input_path" "+GOLDEN_OUTPUT=$output_path"
     }
+    if {$suite eq "top"} {
+        lappend args "+FULL_DOUBLE=$::FULL_DOUBLE" "+EXHAUSTIVE=$::EXHAUSTIVE"
+    }
+    if {$::COVERAGE} {lappend args -coverage}
     eval vsim $args
 }
 
@@ -148,6 +174,7 @@ if {$MODE eq "gui"} {
     if {$RUN eq "1"} {
         run -all
         viterbi_check_completion $top
+        if {$COVERAGE} {coverage save [file join $build_dir ${SUITE}.ucdb]}
         catch {wave zoom full}
     } else {
         puts "GUI ready at time 0. Use Run buttons or type: run -all"
@@ -163,8 +190,10 @@ if {$MODE eq "gui"} {
         log -r /*
         run -all
         viterbi_check_completion $top
+        if {$COVERAGE} {coverage save [file join $build_dir ${suite}.ucdb]}
         quit -sim
     }
-    puts "PASS: selected suites completed. Log: [file join $build_dir sim_transcript.log]"
+    puts "FUNCTIONAL PASS: selected suites completed. Log: [file join $build_dir ${MODE}_${SUITE}_transcript.log]"
+    if {$COVERAGE} {viterbi_report_coverage $selected $build_dir $STRICT_COVERAGE}
     quit -code 0 -f
 }

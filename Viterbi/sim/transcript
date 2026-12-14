@@ -2,6 +2,14 @@
 # sim
 #  set RUN {0} 
 # 0
+#  set COVERAGE {1} 
+# 1
+#  set STRICT_COVERAGE {0} 
+# 0
+#  set FULL_DOUBLE {0} 
+# 0
+#  set EXHAUSTIVE {0} 
+# 0
 #  set env(VITERBI_SIM) {E:/Hust document/VLSI/VLSI/Viterbi/sim} 
 # E:/Hust document/VLSI/VLSI/Viterbi/sim
 #  set env(VITERBI_ROOT) {E:/Hust document/VLSI/VLSI/Viterbi/sim/..} 
