@@ -1,303 +1,216 @@
-# Bộ giải mã Viterbi K=3
+# Bộ giải mã Viterbi K=3 và kiểm chứng theo testplan
 
-Thiết kế bộ giải mã Viterbi hard-decision cho mã chập **K=3, tỷ lệ 1/2,
-đa thức sinh (7,5) hệ bát phân**. Mỗi khung nhận 16 bit mã hóa và trả 8 bit
-thông tin. RTL dùng Verilog; bộ kiểm chứng chính dùng SystemVerilog tại
-[`tb/tb_ver1`](tb/tb_ver1/).
+Decoder hard-decision K=3, rate 1/2, generator (7,5) octal. Mỗi frame nhận
+16 bit mã hóa và trả 8 bit thông tin, bắt đầu từ state 00, không bắt buộc tail bit.
+Năm khối chính là **BMU, ACS Unit, Best State, Control và Traceback**.
 
-Luồng chạy test hiện tại là **QuestaSim + GNU Make**, với hai file điều khiển
-[`sim/Makefile`](sim/Makefile) và [`sim/run.do`](sim/run.do).
+Testbench bám theo 17 mục trong `viterbi_top_vplan-v3.xlsx`: **16 mục chức năng**
+và **một mục code coverage**. Các tên file trong workbook là đề xuất; bảng dưới
+ghi tên file thực tế. Workbook gốc được giữ nguyên.
 
 ## 1. Chạy nhanh
 
-Mở terminal PowerShell và chuyển vào thư mục `sim`:
+Từ gốc project, chuyển vào `sim`, dùng QuestaSim hỗ trợ SystemVerilog và GNU Make:
 
 ```powershell
-cd "..\VLSI\Viterbi\sim"
-```
-
-Cần QuestaSim hỗ trợ SystemVerilog và GNU Make. Nếu máy có `mingw32-make`
-nhưng chưa có lệnh `make`, đặt alias trong terminal hiện tại:
-
-```powershell
-Set-Alias -Name make -Value mingw32-make
-```
-
-Chạy toàn bộ các nhóm test trong vplan:
-
-```powershell
-make sim
-```
-
-Chạy riêng bộ dữ liệu golden:
-
-```powershell
-make golden
-```
-
-Mở GUI cho test top:
-
-```powershell
-make gui
-```
-
-Sau khi GUI mở, gõ `run -all` trong Transcript hoặc dùng nút Run All để chạy.
-Để mở GUI và chạy ngay:
-
-```powershell
-make gui SUITE=top RUN=1
-```
-
-Nếu `vsim` chưa có trong PATH, truyền đường dẫn chương trình:
-
-```powershell
+cd .\sim
+Set-Alias make mingw32-make
 make sim VSIM=C:/questasim64_10.2c/win64/vsim.exe
+make golden VSIM=C:/questasim64_10.2c/win64/vsim.exe
 ```
 
-Nếu đường dẫn công cụ có dấu cách, đặt toàn bộ đối số `VSIM=...` trong dấu nháy.
-Alias `make` chỉ tồn tại trong phiên PowerShell đã đặt alias; có thể thay
-`make` bằng `mingw32-make` trong tất cả các lệnh dưới đây.
+Nếu `vsim` đã có trong PATH, bỏ đối số `VSIM=...`.
+`make sim` chạy sáu suite, kiểm tra đủ 16 mục chức năng, thu UCDB và gộp báo cáo
+coverage. Kết quả chức năng và coverage được báo riêng. `make golden` chạy thêm
+bộ file golden hiện có, không nằm trong sáu suite mặc định.
 
-## 2. Cấu trúc project
-
-Các đường dẫn trong bảng được tính từ thư mục `Viterbi` chứa README này.
-
-| Đường dẫn | Nội dung |
+| Lệnh | Tác dụng |
 |---|---|
-| `src/` | Sáu module RTL của bộ giải mã |
-| `src/files.f` | Danh sách file RTL, đường dẫn tương đối từ gốc project |
-| `tb/tb_ver1/` | Các unit test, test top, checker và mô hình tham chiếu đang sử dụng |
-| `tb/golden_inout/` | Hai file đầu vào và kết quả kỳ vọng cho test golden |
-| `sim/Makefile` | Các lệnh chọn chế độ, suite, seed và đường dẫn dữ liệu |
-| `sim/run.do` | Biên dịch, load testbench, thiết lập waveform và kiểm tra kết thúc |
-| `sim/build/` | Thư viện mô phỏng, log và waveform được tạo khi chạy |
-| `constraints/viterbi_top.sdc` | Ràng buộc clock mục tiêu 5 ns |
-| `Specification/` | Đặc tả LaTeX, bản PDF và hình minh họa |
-| `docs/` | Tài liệu yêu cầu và tài liệu học phần |
-| `reference/` | Mã và tài liệu tham khảo |
+| `make sim` | Sáu suite chức năng, seed 12345, thu và báo raw coverage |
+| `make top` hoặc `make sim SUITE=top` | Mười mục top, gồm reset, giao tiếp, giải mã và lỗi kênh |
+| `make traceback` | Hai mục kiểm riêng survivor memory và truy vết |
+| `make bmu`, `make acs`, `make acsu`, `make best` | Chạy từng unit suite |
+| `make golden` | So với hai file input/output golden |
+| `make coverage` | Chạy mới toàn bộ regression; trả mã lỗi nếu bất kỳ metric áp dụng nào chưa đạt 100% |
+| `make report` | Gộp/báo các UCDB hiện có của sáu suite; không chạy lại test |
+| `make report STRICT_COVERAGE=1` | Áp dụng gate 100% trên các UCDB hiện có |
+| `make compile` | Chỉ biên dịch |
+| `make gui` | GUI suite top tại 0 ns; dùng Run hoặc `run -all` |
+| `make gui SUITE=traceback RUN=1` | GUI traceback và chạy ngay |
+| `make top SEED=24680` | Tái lập stress với seed khác |
+| `make top FULL_DOUBLE=1` | Quét đủ 30.720 trường hợp lỗi hai bit |
+| `make top EXHAUSTIVE=1` | Bổ sung toàn bộ 65.536 frame nhận có thể có |
+| `make sim COVERAGE=0` | Chạy chức năng, không thu/gộp coverage |
+| `make clean` | Xóa riêng `sim/build`; đóng phiên mô phỏng dùng build trước |
 
+`SUITE` nhận `all, bmu, acs, acsu, best, traceback, top, golden`.
+`all` là `bmu acs acsu best traceback top`; GUI chỉ load một suite mỗi lần.
+`COVERAGE`, `STRICT_COVERAGE`, `FULL_DOUBLE`, `EXHAUSTIVE`, `RUN` nhận 0 hoặc 1.
 
-## 3. Các lệnh Make
+## 2. Mapping 17 mục testplan
 
-Chạy các lệnh này khi terminal đang ở `Viterbi/sim`.
+Các file trong bảng thuộc `tb/tb_ver1/`, trừ dòng coverage.
 
-| Lệnh | Chức năng |
+| ID | Task / checker | File thực tế | Suite |
+|---|---|---|---|
+| 1.1.1 | `test_initial_reset` | `tb_viterbi_env.sv` | top |
+| 1.1.2 | `test_midframe_reset` | `tb_viterbi_env.sv` | top |
+| 1.2.1 | `test_enable_control` | `tb_viterbi_env.sv` | top |
+| 2.1.1 | `test_frame_arrival` | `tb_viterbi_env.sv` | top |
+| 2.1.2 | `test_input_latching` | `tb_viterbi_env.sv` | top |
+| 2.2.1 | `test_output_timing` | `tb_viterbi_env.sv` | top |
+| 2.2.2 | `test_output_integrity` | `tb_viterbi_env.sv` | top |
+| 3.1.1 | `test_bmu` | `tb_viterbi_branch_metrics.sv` | bmu |
+| 4.1.1 | `test_acs` | `tb_viterbi_acs.sv` | acs |
+| 4.2.1 | `test_acs_unit` | `tb_viterbi_acs_unit.sv` | acsu |
+| 4.3.1 | `test_best_state` | `tb_viterbi_best_state.sv` | best |
+| 5.1.1 | `test_traceback_operation` | `tb_viterbi_traceback.sv` | traceback |
+| 5.1.2 | `test_traceback_output` | `tb_viterbi_traceback.sv` | traceback |
+| 6.1.1 | `test_noise_free` | `tb_viterbi_env.sv` | top |
+| 6.1.2 | `test_error_injection` | `tb_viterbi_env.sv` | top |
+| 6.2.1 | `test_golden_stress` | `tb_viterbi_env.sv` | top |
+| 7.1.1 | `viterbi_report_coverage` / raw 100% gate | `sim/coverage.do` | coverage |
+
+Log in dạng `VPLAN 4.1.1 PASS: test_acs`. `test_passed` chỉ được đặt sau
+khi suite hoàn tất tất cả kiểm tra. Runner kiểm cờ này sau mô phỏng; test bị
+dừng giữa chừng hoặc fail trả mã lỗi, kể cả chưa đến watchdog.
+
+## 3. Phạm vi kiểm chứng
+
+- **Reset:** kiểm bất đồng bộ trước cạnh lên đầu tiên và giữa các cạnh clock,
+  với enable thấp/cao. Reset tại từng DECODE index 0..7, SELECT, từng traceback
+  index 7..0 và khi output_done đang cao. Kiểm abort, 20 chu kỳ không có done
+  cũ, rồi frame phục hồi ghi lại toàn bộ survivor memory.
+- **Giao tiếp:** enable một chu kỳ, giữ cao, hạ sau acceptance, bỏ qua enable
+  khi busy tại N+1..N+17; đổi bus sau khi chốt. Frame nối tiếp tại N+18,
+  khoảng nghỉ 1..20 chu kỳ, thêm khoảng nghỉ 64 và 128 chu kỳ.
+- **BMU:** đủ 16 khoảng cách Hamming và đối xứng.
+- **ACS:** đủ 32 × 32 × 3 × 3 = 9.216 tổ hợp hợp lệ; so sánh sau bão hòa,
+  infinity, tie và hai chiều của saturation-induced tie. Thêm một vector
+  trở về zero có kiểm tra để đủ hai chiều toggle.
+- **ACS Unit:** tất cả symbol và destination, packing metric, predecessor
+  thắng/hòa, boundary metric, chuỗi trellis và 1.000 bộ metric ngẫu nhiên.
+- **Best State:** unique minimum, mọi tập con tied minima ở nhiều mức metric,
+  all-equal và all-INFINITY; tie chọn state nhỏ nhất.
+- **Traceback:** RAM 8 × 4, entry phân biệt, chặn ghi khi disable; chốt đủ bốn
+  best_state; đúng tám bước, lookahead, predecessor, thứ tự bit, bit cuối,
+  không underflow/extra traversal, output retention và reset/recovery.
+  Không dùng start-while-busy làm yêu cầu vì giao thức top không phát trường hợp đó.
+- **Giải mã:** đủ 256 message sạch; 4.096 single-bit error; mặc định 2.048
+  double-bit error theo tám cặp vị trí bao phủ 16 bit. `FULL_DOUBLE=1` mở rộng
+  lên đủ 30.720 double-bit error. Thống kê original-message recovery và
+  ambiguous cases riêng; PASS dựa vào golden decoder, không dựa vào tỷ lệ sửa lỗi.
+- **Stress:** bốn mẫu dữ liệu cực trị, 512 frame nhận ngẫu nhiên với spacing
+  0..20, kiểm frame sạch sau từng nhóm 64 frame và sau stress. Có watchdog.
+  `EXHAUSTIVE=1` thêm toàn bộ 65.536 từ nhận.
+
+`viterbi_env_pkg.sv` chứa mô hình encoder/golden độc lập. Golden decoder tìm
+khoảng cách Hamming nhỏ nhất trên 256 codeword; khi hòa, chọn message có giá trị
+đảo thứ tự tám bit nhỏ nhất, tương ứng quy tắc tie của RTL. Codebook được cache
+để tăng tốc, không thay thuật toán bằng cách đọc survivor hoặc output của DUT.
+
+`viterbi_top_monitor.svh` quan sát acceptance tại cạnh lên với FSM trước cạnh
+ở IDLE và enable=1. Scoreboard đưa frame vào hàng đợi, tính golden, đòi đúng
+một completion tại N+17 và flush pending khi reset. Cuối test phải có
+`accepted = completed + aborted`, pending=0. Monitor cũng kiểm known outputs,
+output hold và không có thay đổi giữa các cạnh lên.
+`viterbi_control_checks.svh` đối chiếu từng bước metric, survivor và traceback
+qua `dut.control` và `dut.traceback`; không ghi/force nội bộ DUT.
+
+## 4. Timing và quy tắc RTL được kiểm
+
+| Cạnh tính từ acceptance N | Công việc |
 |---|---|
-| `make` hoặc `make sim` | Biên dịch và chạy lần lượt năm suite vplan trên console |
-| `make sim SUITE=top` | Chỉ chạy suite top trên console |
-| `make gui` | Mở GUI cho suite top, dừng tại 0 ns sau bước khởi tạo |
-| `make gui SUITE=acs` | Mở GUI cho unit test ACS |
-| `make gui SUITE=golden RUN=1` | Mở GUI và chạy ngay test golden |
-| `make compile` | Chỉ biên dịch; không chạy mô phỏng |
-| `make golden` | Lệnh ngắn để chạy test file golden trên console |
-| `make clean` | Xóa `sim/build`; đóng mô phỏng đang dùng thư mục này trước khi chạy |
-| `make help` | In hướng dẫn lệnh |
+| N | Chốt input, khởi tạo metric |
+| N+1..N+8 | Tám lần cập nhật metric và ghi survivor |
+| N+9 | Chốt best_state, bắt đầu traceback |
+| N+10..N+17 | Tám bước truy vết, commit output và done tại N+17 |
+| N+18 | Nhận frame kế tiếp nếu enable=1 |
 
-Các lệnh ngắn `make bmu`, `make acs`, `make acsu`, `make best`, `make top`
-đều chạy suite tương ứng trên console.
+Testplan ghi mốc 18 chu kỳ là target cần xác nhận. Trên RTL hiện tại,
+**acceptance-to-done là 17 chu kỳ**; **khoảng cách acceptance tối thiểu là 18**.
+Checker dùng quy ước lấy mẫu sau cạnh lên 0,1 ns; driver kiểm sau cạnh 0,2 ns.
+Clock testbench 5 ns tương ứng latency 85 ns và frame interval tối thiểu 90 ns.
 
-### Chọn suite
+`tb_done = tb_busy && traceback_index==0` là lookahead nội bộ trước cạnh chốt
+bit cuối. Control bật `output_done` tại chính cạnh Traceback chốt `output_data`.
+Bên ngoài chỉ dùng `output_done`, một xung dài một chu kỳ; dữ liệu giữ đến
+completion tiếp theo hoặc reset.
 
-| `SUITE` | Module testbench | Phạm vi |
-|---|---|---|
-| `bmu` | `tb_viterbi_branch_metrics` | TC01–TC02: Hamming distance và đối xứng |
-| `acs` | `tb_viterbi_acs` | TC03–TC06: chọn đường, hòa, bão hòa, infinity |
-| `acsu` | `tb_viterbi_acs_unit` | TC07–TC09: nối trellis, chuỗi ba symbol, 1.000 bộ metric ngẫu nhiên |
-| `best` | `tb_viterbi_best_state` | TC10–TC11: minimum duy nhất và các nhóm hòa |
-| `top` | `tb_viterbi_env` | TC12–TC24: controller, giao tiếp, traceback và giải mã 256 byte sạch |
-| `golden` | `tb_viterbi_golden` | Đọc dữ liệu và kết quả kỳ vọng từ hai file golden |
-| `all` | Chạy lần lượt `bmu`, `acs`, `acsu`, `best`, `top` | TC01–TC24; không tự chạy golden |
+Metric 5 bit, infinity=31, cộng bão hòa trước so sánh. Metric đóng gói
+`{PM11,PM10,PM01,PM00}`, state 00 tại [4:0]. Symbol đọc từ
+`input_data[15:14]` xuống [1:0]; bit thông tin đầu ở `output_data[7]`.
+Tie ACS chọn predecessor older-bit=0; tie Best State chọn chỉ số thấp nhất.
+Enable khi busy bị bỏ qua, không xếp hàng yêu cầu.
 
-Console mặc định chọn `all`. GUI mặc định chọn `top` và mỗi lần chỉ load một
-suite; `make gui SUITE=all` không được hỗ trợ.
+## 5. Golden file
 
-Ví dụ chọn seed để tái lập phần sinh metric ngẫu nhiên trong suite `acsu`:
+`tb/golden_inout/input.txt` chứa frame 16 ký tự nhị phân mỗi từ;
+`output.txt` chứa expected 8 ký tự nhị phân tương ứng. Bộ hiện tại có 1.025 cặp.
+Test đọc đến EOF, kiểm độ rộng, ký tự, số lượng và file rỗng. Expected lấy trực
+tiếp từ file output. Mỗi vector kiểm latency, done pulse, kết quả và output hold.
 
 ```powershell
-make sim SUITE=acsu SEED=24680
-```
-
-Seed mặc định là `12345`. `RUN=0` là mặc định trong GUI; `RUN=1` yêu cầu
-script chạy ngay sau khi load. Console luôn chạy test, không phụ thuộc `RUN`.
-
-### Khi sử dụng GUI
-
-Sau khi biên dịch thành công, script load testbench, thêm waveform và thực hiện
-`run 0 ns`. Các khối `initial` được khởi tạo nhưng test chưa chạy qua các chu kỳ
-clock. Có thể điều khiển từ Transcript:
-
-```tcl
-run 100 ns
-run -all
-```
-
-GUI được giữ lại sau khi test hoàn tất. Với suite top và golden, waveform chia
-thành Interface, Decode, Traceback và Test status. Golden có thêm nhóm Golden
-comparison; unit test hiển thị các cổng DUT.
-
-`SUITE=top` chạy tất cả TC12–TC24 theo thứ tự. Hiện chưa có tham số chọn riêng
-một TC trong suite này. Nếu bố cục cửa sổ bị thay đổi, dùng **Layout → Reset**.
-
-## 4. Testbench chính: tb_ver1
-
-| File trong `tb/tb_ver1` | Vai trò |
-|---|---|
-| `tb_viterbi_branch_metrics.sv` | Unit test BMU |
-| `tb_viterbi_acs.sv` | Unit test ACS |
-| `tb_viterbi_acs_unit.sv` | Unit test bốn ACS ghép theo trellis |
-| `tb_viterbi_best_state.sv` | Unit test chọn trạng thái cuối |
-| `tb_viterbi_env.sv` | Test top, instantiate `viterbi_top`, phát stimulus bằng task |
-| `viterbi_control_checks.svh` | Các task quan sát nội bộ controller; được include trong test top |
-| `viterbi_env_pkg.sv` | Hàm expected, encoder, decoder tham chiếu và scoreboard |
-| `viterbi_if.sv` | Gom các tín hiệu giao tiếp top |
-| `tb_viterbi_golden.sv` | Test top riêng dùng file golden |
-
-Test top dùng các task trong khối `initial`. `send_frame()` thực hiện việc
-gửi khung, kiểm khởi tạo và so sánh từng bước decode/traceback. Checker đọc
-`dut.control` để đối chiếu metric, survivor memory, state và bit khôi phục.
-Giá trị kỳ vọng từng bước được tính bằng mô hình chuyển trạng thái trong package.
-
-| TC | Task trong `tb_viterbi_env.sv` | Nội dung |
-|---|---|---|
-| 12 | `test_reset_idle()` | Reset khi IDLE, kể cả khi enable cao |
-| 13 | `test_reset_during_processing()` | Reset trong DECODE/SELECT/TRACEBACK, chờ 20 chu kỳ và kiểm frame phục hồi |
-| 14 | `test_frame_acceptance()` | Điều kiện nhận và khởi tạo khung |
-| 15 | `test_input_latching()` | Đổi bus sau khi nhận để kiểm dữ liệu đã chốt |
-| 16 | `test_ignore_busy_enable()` | Chèn enable tại từng cạnh N+1 đến N+17 |
-| 17 | `test_held_enable()` | Giữ enable, nhận frame sau tại N+18 |
-| 18 | `test_decode_steps()` | Đối chiếu đủ tám lần xử lý symbol và ghi survivor |
-| 19 | `test_final_state_selection()` | Frame `4027`, chọn state `01` tại N+9 |
-| 20 | `test_traceback_steps()` | Đối chiếu từng bước truy vết |
-| 21 | `test_completion_timing()` | Đủ tám bit, đúng latency và xung done |
-| 22 | `test_output_retention()` | Giữ kết quả khi chờ và xử lý frame tiếp theo |
-| 23 | `test_known_vectors()` | Các vector bất đối xứng kiểm thứ tự bit |
-| 24 | `test_all_clean_messages()` | Quét 256 byte sạch, so trực tiếp với byte gốc |
-
-Decoder tham chiếu tìm kiếm toàn bộ 256 codeword để chọn khoảng cách Hamming
-nhỏ nhất. Nếu nhiều bản tin đồng hạng, chọn bản tin có giá trị đảo thứ tự tám bit
-nhỏ nhất, tương ứng quy tắc hòa của RTL. Scoreboard so byte trả về với kết quả này.
-
-## 5. Chạy test golden
-
-Quy ước tên file hiện tại:
-
-| File | Nội dung |
-|---|---|
-| `tb/golden_inout/input.txt` | Khung đầu vào DUT, mỗi từ đúng **16 ký tự nhị phân** |
-| `tb/golden_inout/output.txt` | Byte đầu ra kỳ vọng tương ứng, mỗi từ đúng **8 ký tự nhị phân** |
-
-Từ thứ N của `input.txt` ghép với từ thứ N của `output.txt`. Hai file hiện có
-1.025 cặp; testbench đọc đến EOF, không hardcode số lượng. Cho phép khoảng trắng
-và dòng trống, nhưng không chấp nhận comment, tiền tố `0b`/`0x` hoặc ký tự ngoài
-`0` và `1`. File rỗng, sai độ rộng hoặc khác số vector đều làm test thất bại.
-
-```powershell
-make golden
-make gui SUITE=golden RUN=1
-```
-
-Đổi thư mục golden hoặc chỉ định hai file khác:
-
-```powershell
-make golden "GOLDEN_DIR=E:/another folder/golden_inout"
+make golden "GOLDEN_DIR=E:/data/golden_inout"
 make golden "GOLDEN_INPUT=E:/data/rx.txt" "GOLDEN_OUTPUT=E:/data/expected.txt"
 ```
 
-Test golden lấy expected trực tiếp từ file output, không dùng reference decoder
-để quyết định PASS. Mỗi frame kiểm không có done sớm, done tại N+17, byte đúng,
-xung done một chu kỳ và output giữ nguyên tại N+18. Khi mismatch, log ghi số
-vector, frame vào, expected và actual. Tiến độ được in sau mỗi 100 vector.
+## 6. Code coverage và kết quả hiện tại
 
-## 6. Flow chạy và kết quả
+Chỉ bảy file trong `src/files.f` được biên dịch với `+cover=bcesft`;
+testbench/reference model không nằm trong mẫu số coverage. UCDB từng suite
+được merge và báo **theo design unit** trên toàn regression; không yêu cầu
+mỗi instance trong top đạt các tổ hợp chỉ được cung cấp ở unit test.
 
-`Makefile` truyền mode, suite, seed và các đường dẫn sang `run.do`. Script xác
-định đường dẫn tuyệt đối, tạo lại thư viện `work`, biên dịch các source, rồi load
-đúng module testbench. Testbench mới là nơi phát stimulus và kiểm tra DUT.
+`make sim` kiểm chức năng và xuất raw coverage. `make coverage` chạy mới
+regression và chỉ PASS mục 7.1.1 khi **hits == active cho mọi metric áp dụng
+của từng RTL unit**. Không dùng trung bình tổng hoặc phần trăm đã làm tròn.
+Metric có active=0 được ghi N/A.
 
-Sau `run -all`, runner kiểm cờ `test_passed`. Cờ chỉ được chấp nhận khi có giá
-trị một bit xác định bằng 1, kể cả dạng hiển thị `1'b1`. Test chưa hoàn tất hoặc
-có lỗi sẽ làm lệnh console trả mã lỗi khác 0. GUI giữ cửa sổ để debug khi macro dừng.
+Với RTL được cung cấp, 16/16 mục chức năng PASS, top hoàn tất 7.014 frame,
+reset hủy 17 frame; golden riêng PASS 1.025 cặp. Raw coverage còn **18 điểm
+unreachable**, nên mục 7.1.1 vẫn **OPEN**, và `make coverage` trả mã lỗi:
 
-| File được tạo | Nội dung |
+| Unit | Statement | Branch | Toggle | FSM state / transition |
+|---|---|---|---|---|
+| BMU | 4/4 | N/A | 20/20 | N/A |
+| ACS | 6/6 | 6/6 | 84/84 | N/A |
+| ACS Unit | N/A | N/A | 104/104 | N/A |
+| Best State | 5/5 | 6/6 | 68/68 | N/A |
+| Control | 21/22 | 12/13 | 80/84 | 4/4 và 7/7 |
+| Traceback | 21/21 | 9/9 | 90/90 | N/A |
+| Top | N/A | N/A | 168/180 | N/A |
+
+FEC expression coverage của Traceback là 2/2; các FEC condition/expression khác
+không có active terms theo instrumentation của Questa 10.2c.
+Nhánh default FSM và một số bit metric không thể đạt qua stimulus hợp lệ.
+Xem [sim/coverage_notes.md](sim/coverage_notes.md) và phép chứng minh
+[sim/check_metric_bounds.py](sim/check_metric_bounds.py). Flow không tự exclude
+các điểm này hoặc force RTL để làm tăng coverage.
+
+## 7. File và output
+
+| Đường dẫn | Nội dung |
 |---|---|
-| `sim/build/work/` | Thư viện RTL và testbench đã biên dịch |
-| `sim/build/sim_transcript.log` | Log compile và chạy console; lần chạy sau có thể ghi đè |
-| `sim/build/gui_transcript.log` | Log phiên GUI |
-| `sim/build/compile_transcript.log` | Log chế độ compile-only |
-| `sim/build/<suite>.wlf` | Waveform của suite đã load; ví dụ `top.wlf`, `golden.wlf` |
+| `src/` | Bảy module RTL; top kết nối năm khối chính, ACS là phần tử con của ACS Unit |
+| `tb/tb_ver1/` | Sáu suite, golden suite, interface, model và checker |
+| `sim/Makefile` | Chọn suite, seed, coverage và tùy chọn sweep |
+| `sim/run.do` | Đọc RTL file list, compile, load, chạy và kiểm hoàn tất |
+| `sim/coverage.do` | Merge UCDB, report và gate theo số đếm chính xác |
+| `sim/build/sim_all_transcript.log` | Log regression mặc định |
+| `sim/build/sim_golden_transcript.log` | Log golden riêng |
+| `sim/build/<suite>.wlf`, `<suite>.ucdb` | Waveform và coverage từng suite |
+| `sim/build/regression_merged.ucdb` | Coverage đã gộp |
+| `sim/build/regression_coverage.txt` | Tóm tắt từng unit/metric |
+| `sim/build/regression_uncovered.txt` | Chi tiết điểm chưa cover |
+| `sim/build/regression_coverage_gate.txt` | PASS/OPEN/N/A theo số đếm |
+| `sim/build/regression_coverage.xml` | Coverage XML |
+| `sim/build/metric_bounds.json` | Kết quả chứng minh khi chạy script Python |
 
-Thông báo có dạng `[TC01] PASS`, `[TC24] PASS`, `TOP PASS` hoặc `GOLDEN PASS`.
-Đây là kết quả chỉ được in khi test chạy đến cuối các kiểm tra tương ứng.
-`plan_tests_passed` đếm mục vplan; `checked_frames` đếm frame, không phải số TC.
-Các kết quả này không thay thế báo cáo code coverage hay functional coverage.
+Một suite riêng sinh báo cáo với prefix tên suite thay cho `regression`.
+Log có tên riêng theo mode/suite; chạy lại cùng mode/suite sẽ ghi đè log và
+waveform tương ứng. `make report` chỉ báo dữ liệu UCDB đang có; dùng
+`make coverage` để chạy mới và áp dụng strict gate.
 
-Nếu cần giữ log cũ, sao chép log trước lần chạy tiếp theo. Đóng phiên Questa đang
-dùng `build` trước khi chạy `make clean` hoặc khởi động một lần build mới.
-
-## 7. Cấu hình và giao tiếp RTL
-
-| Thuộc tính | Giá trị |
-|---|---|
-| Constraint length | K=3, hai bit nhớ |
-| Số trạng thái | 4: `00`, `01`, `10`, `11` |
-| Đa thức sinh | `v1=u XOR a XOR b`, `v2=u XOR b` |
-| Trạng thái | Hiện tại `{a,b}`, tiếp theo `{u,a}` |
-| Khởi đầu mỗi khung | State `00`, metric `(0,31,31,31)` theo thứ tự state `00,01,10,11` |
-| Độ dài khung | Tám symbol, không yêu cầu tail bit |
-| Metric | Năm bit; 31 là infinity; cộng bão hòa ở 31 |
-| Survivor memory | Tám entry × bốn bit quyết định |
-| Khi hai predecessor hòa | Chọn predecessor có older bit bằng 0 |
-| Chọn state cuối | Minimum metric; nếu hòa chọn mã state nhỏ hơn |
-
-Bus metric đóng gói `{PM11, PM10, PM01, PM00}`; state `00` ở `[4:0]`.
-Symbol được đọc từ `input_data[15:14]` đến `[1:0]`, với cặp bit `{v1,v2}`.
-Bit thông tin đầu tiên theo thời gian nằm ở `output_data[7]`.
-
-| Cổng top | Chức năng |
-|---|---|
-| `clk` | Clock cạnh lên |
-| `rstn` | Reset bất đồng bộ, tích cực mức thấp |
-| `viterbi_enable` | Yêu cầu nhận khung tại cạnh lên khi controller ở IDLE |
-| `input_data[15:0]` | Toàn bộ frame, chốt một lần khi nhận |
-| `output_data[7:0]` | Byte kết quả, giữ đến completion tiếp theo hoặc reset |
-| `output_done` | Xung một chu kỳ khi kết quả hoàn tất |
-
-Enable trong lúc bận bị bỏ qua, không được lưu chờ. Reset hủy frame đang xử lý
-và xóa output. Nếu giữ enable cao, frame tiếp theo được nhận tại cạnh ngay sau
-completion. Top không có cổng busy; bên gửi phải tuân theo giao thức này.
-
-| Cạnh, tính từ lần nhận N | Công việc |
-|---|---|
-| N | Chốt frame và khởi tạo metric |
-| N+1…N+8 | Tính metric và lưu survivor cho tám symbol |
-| N+9 | Chọn trạng thái cuối |
-| N+10…N+17 | Truy vết tám bước; trả kết quả tại N+17 |
-| N+18 | Có thể nhận khung kế tiếp |
-
-Testbench top dùng clock 5 ns: latency theo giao thức là 85 ns, khoảng cách nhận
-khung tối thiểu là 90 ns. Đây là thời gian mô phỏng chức năng; tần số thực tế cần
-được xác nhận bằng phân tích timing trên công nghệ mục tiêu.
-
-| Module RTL | Vai trò |
-|---|---|
-| `viterbi_top` | Kết nối các khối con |
-| `viterbi_control` | FSM, thanh ghi frame/metric, survivor memory và traceback |
-| `viterbi_branch_metrics` | Bốn khoảng cách Hamming dùng chung |
-| `viterbi_acs` | Cộng, bão hòa, so sánh và chọn một predecessor |
-| `viterbi_acs_unit` | Bốn ACS nối theo trellis |
-| `viterbi_best_state` | Chọn state có metric nhỏ nhất |
-
-Các vector chuẩn: `D917 → EC`, `E2F8 → A5`, `035F → 19`, `EF5C → 98`.
-`output_done` báo kết quả đã sẵn sàng, không đảm bảo mọi mẫu lỗi kênh đều được sửa
-về byte gốc.
-
-## 8. Tổng hợp và tài liệu
-
-Top tổng hợp là `viterbi_top`. Khi tổng hợp, chỉ dùng RTL trong `src/`; không nạp
-testbench. [constraints/viterbi_top.sdc](constraints/viterbi_top.sdc) đặt clock mục
-tiêu 5 ns; cần bổ sung các ràng buộc I/O và điều kiện công nghệ của flow thực tế.
-Tần số, diện tích và công suất phải được xác nhận bằng báo cáo của flow tổng hợp
-và triển khai tương ứng, không suy ra từ việc testbench PASS.
-
-Tham khảo [docs/Requirements.pdf](docs/Requirements.pdf),
-[Specification/main.tex](Specification/main.tex) và các hình trong `Specification/Images/`.
+Top tổng hợp là `viterbi_top`. Các con số thời gian trên là mô phỏng chức năng;
+tần số thực cần báo cáo timing từ flow tổng hợp/triển khai.
