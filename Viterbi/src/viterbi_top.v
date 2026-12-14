@@ -2,7 +2,8 @@
 `default_nettype none
 
 // Structural top: K=3, rate=1/2, generators (7,5) octal.
-// All state, storage and frame sequencing are owned by viterbi_control.
+// Five main blocks: BMU, ACS unit, best-state selector, control and traceback.
+// Control owns frame/metric registers; traceback owns survivor/output storage.
 // Symbols are read from input_data[15:14] down to input_data[1:0].
 // The first recovered information bit is stored in output_data[7].
 module viterbi_top (
@@ -19,13 +20,16 @@ module viterbi_top (
     wire [19:0] next_metrics;
     wire [3:0] survivor_select;
     wire [1:0] best_state;
+    wire survivor_we;
+    wire [2:0] survivor_addr;
+    wire tb_start, tb_done;
 
     viterbi_control control (
         .clk(clk), .rstn(rstn), .viterbi_enable(viterbi_enable), .input_data(input_data),
-        .next_metrics(next_metrics), .survivor_select(survivor_select),
-        .best_state(best_state), .received_symbol(received_symbol),
-        .path_metrics(path_metrics), .output_done(output_done),
-        .output_data(output_data)
+        .next_metrics(next_metrics), .tb_done(tb_done),
+        .received_symbol(received_symbol), .path_metrics(path_metrics),
+        .survivor_we(survivor_we), .survivor_addr(survivor_addr),
+        .tb_start(tb_start), .output_done(output_done)
     );
 
     viterbi_branch_metrics branch_metrics (
@@ -41,6 +45,12 @@ module viterbi_top (
     );
     viterbi_best_state final_state_selector (
         .path_metrics(path_metrics), .best_state(best_state)
+    );
+    viterbi_traceback traceback (
+        .clk(clk), .rstn(rstn), .survivor_we(survivor_we),
+        .survivor_addr(survivor_addr), .survivor_select(survivor_select),
+        .tb_start(tb_start), .best_state(best_state), .tb_done(tb_done),
+        .output_data(output_data)
     );
 
 endmodule
