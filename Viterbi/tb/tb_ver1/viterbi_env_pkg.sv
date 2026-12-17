@@ -1,13 +1,19 @@
 package viterbi_env_pkg;
-    localparam int DECODE_LATENCY = 17;
-    localparam int FRAME_INTERVAL = 18;
+    // Folded single-ACS architecture: accept at N, output_done at N+35,
+    // next acceptance possible at N+36.
+    localparam int DECODE_LATENCY = 35;
+    localparam int FRAME_INTERVAL = 36;
+    localparam int DECODE_CYCLES  = 28;   // symbols t=1..7, four sub-cycles each
+    localparam int SELECT_CYCLE   = 29;   // SELECT_FINAL_STATE edge
+    localparam int METRIC_WIDTH   = 3;
+    localparam int METRIC_INF     = 7;    // 3'd7 = infinity
     typedef struct packed {
-        logic [4:0] metric;
+        logic [2:0] metric;
         logic select_path;
     } acs_expected_t;
     typedef struct packed {
-        logic [19:0] metrics;
-        logic [3:0] survivors;
+        logic [11:0] metrics;
+        logic [3:0] survivors;   // survivors[s] = older bit of s's predecessor
     } trellis_expected_t;
 
     function automatic int hamming2(logic [1:0] a, logic [1:0] b);
@@ -16,28 +22,28 @@ package viterbi_env_pkg;
     function automatic acs_expected_t expected_acs(int p0,int p1,int b0,int b1);
         acs_expected_t result;
         int c0,c1;
-        c0=p0+b0; if(c0>31) c0=31;
-        c1=p1+b1; if(c1>31) c1=31;
+        c0=p0+b0; if(c0>METRIC_INF) c0=METRIC_INF;
+        c1=p1+b1; if(c1>METRIC_INF) c1=METRIC_INF;
         result.select_path=(c1<c0);
         result.metric=result.select_path ? c1 : c0;
         return result;
     endfunction
-    // Enumerate encoder transitions independently of the RTL's four ACS instances.
-    function automatic trellis_expected_t expected_step(logic [19:0] current,logic [1:0] symbol);
+    // Enumerate encoder transitions independently of the RTL's folded ACS schedule.
+    function automatic trellis_expected_t expected_step(logic [11:0] current,logic [1:0] symbol);
         trellis_expected_t result;
         int best[4];
         int a,b,destination,candidate;
         logic [1:0] codeword;
         result.survivors=0;
-        for(int s=0;s<4;s++) best[s]=31;
+        for(int s=0;s<4;s++) best[s]=METRIC_INF;
         for(int predecessor=0;predecessor<4;predecessor++) begin
             a=(predecessor>>1)&1; b=predecessor&1;
             for(int u=0;u<2;u++) begin
                 destination=(u<<1)|a;
                 codeword={1'b0,1'b0};
                 codeword[1]=u^a^b; codeword[0]=u^b;
-                candidate=int'(current[5*predecessor+:5])+hamming2(symbol,codeword);
-                if(candidate>31) candidate=31;
+                candidate=int'(current[3*predecessor+:3])+hamming2(symbol,codeword);
+                if(candidate>METRIC_INF) candidate=METRIC_INF;
                 if(candidate<best[destination] ||
                    (candidate==best[destination] && b==0)) begin
                     best[destination]=candidate;
@@ -45,17 +51,26 @@ package viterbi_env_pkg;
                 end
             end
         end
-        for(int s=0;s<4;s++) result.metrics[5*s+:5]=best[s];
+        for(int s=0;s<4;s++) result.metrics[3*s+:3]=best[s];
         return result;
     endfunction
-    function automatic logic [1:0] expected_best(logic [19:0] metrics);
+    function automatic logic [1:0] expected_best(logic [11:0] metrics);
         int minimum;
         logic [1:0] state;
-        minimum=32; state=0;
-        for(int s=0;s<4;s++) if(int'(metrics[5*s+:5])<minimum) begin
-            minimum=int'(metrics[5*s+:5]); state=s;
+        minimum=METRIC_INF+1; state=0;
+        for(int s=0;s<4;s++) if(int'(metrics[3*s+:3])<minimum) begin
+            minimum=int'(metrics[3*s+:3]); state=s;
         end
         return state;
+    endfunction
+    // RTL survivor row layout: row[k] = survivor of destination {k[0],k[1]}
+    // (destinations are written in the order 00, 10, 01, 11).
+    function automatic logic [3:0] survivor_row_layout(logic [3:0] survivors);
+        return {survivors[3], survivors[1], survivors[2], survivors[0]};
+    endfunction
+    // Destination visited by the folded ACS at sub_state k: 00, 10, 01, 11.
+    function automatic int schedule_destination(int k);
+        return ((k&1)<<1) | ((k>>1)&1);
     endfunction
 
     typedef enum {TX_FRAME, TX_RESET} tx_kind_t;

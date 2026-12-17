@@ -36,7 +36,7 @@ module tb_viterbi_env;
         @(negedge clk); vif.viterbi_enable=0; vif.rstn=1;
     endtask
 
-    // post_wait=0 permits acceptance at N+18. The monitor independently
+    // post_wait=0 permits acceptance at N+36. The monitor independently
     // checks actual acceptance, latency, golden results and frame accounting.
     task automatic send_frame(logic [15:0] frame,logic [7:0] expected,
         int busy_cycle=-1,bit change_bus=0,int post_wait=1,bit hold_enable=0);
@@ -49,13 +49,14 @@ module tb_viterbi_env;
             vif.viterbi_enable=hold_enable || busy_cycle==cycle || (busy_cycle==0 && cycle%2==1);
             if(change_bus) vif.input_data=frame ^ (16'h5a5a+cycle*16'h1111);
             #0.2;
-            if(cycle<=8) check_decode_before(cycle-1,frame);
-            if(cycle>=10) check_traceback_before(17-cycle);
+            if(cycle<=DECODE_CYCLES) check_decode_before(cycle,frame);
+            if(cycle==SELECT_CYCLE) check(dut.control.control_state===2 && dut.tb_start===1,"SELECT before N+29");
+            if(cycle>SELECT_CYCLE) check_traceback_before(DECODE_LATENCY-cycle);
             @(posedge clk); #0.2;
-            if(cycle<=8) check_decode_after(cycle-1,frame);
-            if(cycle==9) check_final_state(frame);
-            if(cycle>=10) check_traceback_after(17-cycle);
-            check(vif.output_done===(cycle==DECODE_LATENCY),"done only at N+17");
+            if(cycle<=DECODE_CYCLES) check_decode_after(cycle,frame);
+            if(cycle==SELECT_CYCLE) check_final_state(frame);
+            if(cycle>SELECT_CYCLE) check_traceback_after(DECODE_LATENCY-cycle);
+            check(vif.output_done===(cycle==DECODE_LATENCY),"done only at N+35");
             if(cycle<DECODE_LATENCY) check(vif.output_data===old_output,"retain previous output while busy");
             else check(vif.output_data===expected,"explicit expected output");
         end
@@ -82,29 +83,30 @@ module tb_viterbi_env;
     endtask
     task automatic test_midframe_reset();
         begin_test("1.1.2","test_midframe_reset");
-        // N..N+7: DECODE indices 0..7; N+8: SELECT; N+9..N+16:
-        // every traceback index, including 0; N+17: output_done.
-        for(int phase=0;phase<=17;phase++) begin
+        // After N+phase: phase 0..27 = DECODE (every step_idx x sub_state),
+        // 28 = SELECT, 29..34 = WAIT_TRACEBACK rows 5..0, 35 = output_done.
+        for(int phase=0;phase<=DECODE_LATENCY;phase++) begin
             @(negedge clk); vif.input_data=16'hffff ^ (phase*16'h1123); vif.viterbi_enable=1;
             @(posedge clk); #0.2;
             for(int step=0;step<phase;step++) begin
                 @(negedge clk); vif.viterbi_enable=0; @(posedge clk); #0.2;
             end
-            if(phase<8) begin
+            if(phase<DECODE_CYCLES) begin
                 check(dut.control.control_state===1,"reset target DECODE");
-                check(dut.control.symbol_index===phase[2:0],"reset every DECODE index");
-            end else if(phase==8) check(dut.control.control_state===2,"reset target SELECT");
-            else if(phase<17) begin
+                check(dut.control.step_idx===step_of_symbol(phase/4+1),"reset every DECODE step_idx");
+                check(dut.control.sub_state===2'(phase%4),"reset every sub_state");
+            end else if(phase==DECODE_CYCLES) check(dut.control.control_state===2,"reset target SELECT");
+            else if(phase<DECODE_LATENCY) begin
                 check(dut.control.control_state===3,"reset target WAIT_TRACEBACK");
-                check(dut.traceback.traceback_index===3'(16-phase),"reset every traceback index");
+                check(dut.control.step_idx===3'(DECODE_LATENCY-1-phase),"reset every traceback row");
             end else check(vif.output_done===1,"reset during output_done");
             apply_reset(phase%2); idle_cycles(20,0); send_clean(8'h96 ^ phase[7:0]);
         end
-        check(sb.aborted_frames==17,"seventeen in-flight frames aborted"); pass_test();
+        check(sb.aborted_frames==DECODE_LATENCY,"35 in-flight frames aborted"); pass_test();
     endtask
     task automatic test_enable_control();
         begin_test("1.2.1","test_enable_control");
-        apply_reset(); send_clean(8'h00); send_clean(8'ha5); idle_cycles(24,8'ha5);
+        apply_reset(); send_clean(8'h00); send_clean(8'ha5); idle_cycles(FRAME_INTERVAL,8'ha5);
         held_burst(4); pass_test();
     endtask
     task automatic test_frame_arrival();
@@ -118,7 +120,8 @@ module tb_viterbi_env;
     endtask
     task automatic test_input_latching();
         begin_test("2.1.2","test_input_latching");
-        for(int cycle=1;cycle<=17;cycle++) send_frame(16'hd917,8'hec,cycle,1,20);
+        // Enable pulses at every busy cycle N+1..N+35 while the bus changes.
+        for(int cycle=1;cycle<=DECODE_LATENCY;cycle++) send_frame(16'hd917,8'hec,cycle,1,20);
         send_frame(16'he2f8,8'ha5,0,1,20); send_clean(8'h19); pass_test();
     endtask
     task automatic test_output_timing();

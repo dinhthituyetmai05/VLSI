@@ -1,42 +1,42 @@
 `timescale 1ns/1ps
 `default_nettype none
 
-// Fixed K=3, generators (7,5) octal. State = {newest_bit, older_bit}.
-// Packed metric order from MSB to LSB is {state_11, state_10, state_01, state_00}.
+// Folded ACS: ONE 3-bit ACS evaluates one destination state per cycle.
+// State = {newest_bit, older_bit}. Destination {u,a} has predecessors {a,0}
+// (pred_metric_0) and {a,1} (pred_metric_1); survivor_select is the
+// predecessor's older bit. In-place schedule chosen by viterbi_control:
+//
+//   sub_state | destination | predecessors | (bm_0, bm_1)
+//   ----------+-------------+--------------+-------------
+//      0      |     00      |  PM00, PM01  | (d00, d11)
+//      1      |     10      |  PM00, PM01  | (d11, d00)
+//      2      |     01      |  PM10, PM11  | (d10, d01)
+//      3      |     11      |  PM10, PM11  | (d01, d10)
+//
+// sub_state[1] selects the branch-metric pair, sub_state[0] swaps it.
 module viterbi_acs_unit (
-    input  wire [19:0] current_metrics,
+    input  wire [2:0] pred_metric_0,
+    input  wire [2:0] pred_metric_1,
     input  wire [1:0] distance_00,
     input  wire [1:0] distance_01,
     input  wire [1:0] distance_10,
     input  wire [1:0] distance_11,
-    output wire [19:0] next_metrics,
-    output wire [3:0] survivor_select
+    input  wire [1:0] sub_state,
+    output wire [2:0] survivor_metric,
+    output wire survivor_select
 );
-    // For destination {u,a}, predecessor candidates are {a,0} and {a,1}.
-    // survivor_select therefore records the older bit of the predecessor.
-    viterbi_acs state_00 (
-        .predecessor_metric_0(current_metrics[4:0]),
-        .predecessor_metric_1(current_metrics[9:5]),
-        .branch_metric_0(distance_00), .branch_metric_1(distance_11),
-        .survivor_metric(next_metrics[4:0]), .survivor_select(survivor_select[0])
-    );
-    viterbi_acs state_01 (
-        .predecessor_metric_0(current_metrics[14:10]),
-        .predecessor_metric_1(current_metrics[19:15]),
-        .branch_metric_0(distance_10), .branch_metric_1(distance_01),
-        .survivor_metric(next_metrics[9:5]), .survivor_select(survivor_select[1])
-    );
-    viterbi_acs state_10 (
-        .predecessor_metric_0(current_metrics[4:0]),
-        .predecessor_metric_1(current_metrics[9:5]),
-        .branch_metric_0(distance_11), .branch_metric_1(distance_00),
-        .survivor_metric(next_metrics[14:10]), .survivor_select(survivor_select[2])
-    );
-    viterbi_acs state_11 (
-        .predecessor_metric_0(current_metrics[14:10]),
-        .predecessor_metric_1(current_metrics[19:15]),
-        .branch_metric_0(distance_01), .branch_metric_1(distance_10),
-        .survivor_metric(next_metrics[19:15]), .survivor_select(survivor_select[3])
+    wire [1:0] pair_a = sub_state[1] ? distance_10 : distance_00;
+    wire [1:0] pair_b = sub_state[1] ? distance_01 : distance_11;
+    wire [1:0] branch_metric_0 = sub_state[0] ? pair_b : pair_a;
+    wire [1:0] branch_metric_1 = sub_state[0] ? pair_a : pair_b;
+
+    viterbi_acs #(.METRIC_WIDTH(3)) acs (
+        .predecessor_metric_0(pred_metric_0),
+        .predecessor_metric_1(pred_metric_1),
+        .branch_metric_0(branch_metric_0),
+        .branch_metric_1(branch_metric_1),
+        .survivor_metric(survivor_metric),
+        .survivor_select(survivor_select)
     );
 endmodule
 
